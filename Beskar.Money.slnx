@@ -16,6 +16,11 @@
    </Folder>
    <Folder Name="/Documentation/">
       <File Path="Documentation/README.md" />
+      <File Path="Documentation/Core/Money-And-Registry.md" />
+      <File Path="Documentation/Core/Allocation.md" />
+      <File Path="Documentation/Core/Fx-Snapshots-And-Conversion.md" />
+      <File Path="Documentation/Adapters/Validation-And-EntityFrameworkCore.md" />
+      <File Path="Documentation/Adapters/Audit-And-Mqtt.md" />
    </Folder>
    <Folder Name="/Core/">
       <Project Path="Core/Beskar.Money.Contracts/Beskar.Money.Contracts.csproj" />
