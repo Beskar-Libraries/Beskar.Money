@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <Title>Beskar.Money</Title>
+      <Description>Exact fixed-point Money and BigMoney engine for .NET 11: O(1) ISO 4217 registry, penny-safe proportional allocation, immutable FX rate snapshots with pivot triangulation, and NativeAOT JSON serialization.</Description>
+      <IsPackable>true</IsPackable>
+      <GenerateDocumentationFile>true</GenerateDocumentationFile>
+      <IsAotCompatible>true</IsAotCompatible>
+      <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Beskar.Memory" />
+   </ItemGroup>
+
+</Project>

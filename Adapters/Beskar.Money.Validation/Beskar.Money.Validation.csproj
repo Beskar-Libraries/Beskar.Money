@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <Title>Beskar.Money.Validation</Title>
+      <Description>Zero-allocation Beskar.Validation adapter for Beskar.Money providing Money, BigMoney, CurrencyCode, FxRate, and allocation-weight validation extensions and error codes.</Description>
+      <IsPackable>true</IsPackable>
+      <GenerateDocumentationFile>true</GenerateDocumentationFile>
+      <IsAotCompatible>true</IsAotCompatible>
+      <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\..\Core\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+      <ProjectReference Include="..\..\Core\Beskar.Money\Beskar.Money.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Beskar.Validation.Contracts" />
+   </ItemGroup>
+
+</Project>

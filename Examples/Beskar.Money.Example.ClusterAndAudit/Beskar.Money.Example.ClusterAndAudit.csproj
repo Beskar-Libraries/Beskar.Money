@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <OutputType>Exe</OutputType>
+      <IsPackable>false</IsPackable>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\..\Core\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+      <ProjectReference Include="..\..\Core\Beskar.Money\Beskar.Money.csproj" />
+      <ProjectReference Include="..\..\Adapters\Beskar.Money.Audit\Beskar.Money.Audit.csproj" />
+      <ProjectReference Include="..\..\Adapters\Beskar.Money.Mqtt\Beskar.Money.Mqtt.csproj" />
+      <ProjectReference Include="..\..\Adapters\Beskar.Money.EntityFrameworkCore\Beskar.Money.EntityFrameworkCore.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Beskar.Audit" />
+      <PackageReference Include="Beskar.Mqtt.Client" />
+      <PackageReference Include="Beskar.Mqtt.Server" />
+      <PackageReference Include="Beskar.Networking.Abstractions" />
+      <PackageReference Include="Beskar.Networking.Transports.Memory" />
+      <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+      <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+   </ItemGroup>
+
+</Project>

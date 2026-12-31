@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <Title>Beskar.Money.EntityFrameworkCore</Title>
+      <Description>NativeAOT-friendly EF Core value converters and fluent column-mapping extensions for Beskar.Money value types (Money, BigMoney, FxRate, and CurrencyCode).</Description>
+      <IsPackable>true</IsPackable>
+      <GenerateDocumentationFile>true</GenerateDocumentationFile>
+      <IsAotCompatible>true</IsAotCompatible>
+      <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\..\Core\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+      <ProjectReference Include="..\..\Core\Beskar.Money\Beskar.Money.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Microsoft.EntityFrameworkCore" />
+      <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+   </ItemGroup>
+
+</Project>

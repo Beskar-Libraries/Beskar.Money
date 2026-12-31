@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <Title>Beskar.Money.Audit</Title>
+      <Description>Tamper-evident Beskar.Audit observer adapter recording FX rate snapshot publications, currency conversions, allocations, and cluster security rejections into the SHA-256 hash chain.</Description>
+      <IsPackable>true</IsPackable>
+      <GenerateDocumentationFile>true</GenerateDocumentationFile>
+      <IsAotCompatible>true</IsAotCompatible>
+      <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\..\Core\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+      <ProjectReference Include="..\..\Core\Beskar.Money\Beskar.Money.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Beskar.Audit.Contracts" />
+   </ItemGroup>
+
+</Project>

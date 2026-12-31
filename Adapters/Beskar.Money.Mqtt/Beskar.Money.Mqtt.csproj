@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+   <PropertyGroup>
+      <Title>Beskar.Money.Mqtt</Title>
+      <Description>Sub-millisecond cluster FX rate snapshot replication for Beskar.Money over retained MQTT v5.0 topics with canonical HMAC-SHA256 signing, fail-closed replay protection, and monotonic version enforcement.</Description>
+      <IsPackable>true</IsPackable>
+      <GenerateDocumentationFile>true</GenerateDocumentationFile>
+      <IsAotCompatible>true</IsAotCompatible>
+      <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+   </PropertyGroup>
+
+   <ItemGroup>
+      <ProjectReference Include="..\..\Core\Beskar.Money.Contracts\Beskar.Money.Contracts.csproj" />
+      <ProjectReference Include="..\..\Core\Beskar.Money\Beskar.Money.csproj" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <PackageReference Include="Beskar.Memory" />
+      <PackageReference Include="Beskar.Mqtt.Common" />
+      <PackageReference Include="Beskar.Mqtt.Protocol" />
+   </ItemGroup>
+
+   <ItemGroup>
+      <InternalsVisibleTo Include="Beskar.Money.Adapters.Tests" />
+   </ItemGroup>
+
+</Project>
