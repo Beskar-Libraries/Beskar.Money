@@ -2,7 +2,7 @@
 
    <PropertyGroup>
       <Title>Beskar.Money.Contracts</Title>
-      <Description>Zero-dependency contracts for Beskar.Money: ISO 4217 CurrencyCode [FastEnum], blittable Money and BigMoney value types, FX snapshots, allocation models, NativeAOT JSON converters, and observer interfaces.</Description>
+      <Description>Lightweight, zero-reflection contracts for Beskar.Money: ISO 4217 CurrencyCode [FastEnum], blittable Money and BigMoney value types, FX snapshots, allocation models, NativeAOT JSON converters, and observer interfaces.</Description>
       <IsPackable>true</IsPackable>
       <GenerateDocumentationFile>true</GenerateDocumentationFile>
       <IsAotCompatible>true</IsAotCompatible>

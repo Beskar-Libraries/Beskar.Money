@@ -5,6 +5,7 @@ using Beskar.Memory.Results;
 using Beskar.Money.Contracts.Enums;
 using Beskar.Money.Contracts.Interfaces;
 using Beskar.Money.Contracts.Models;
+using Beskar.Money.Contracts.Registry;
 using Beskar.Money.Observers;
 
 namespace Beskar.Money.Fx;
@@ -16,7 +17,8 @@ public sealed class InMemoryFxRateStore : IMutableFxRateStore
 {
    private readonly Lock _publishLock = new();
    private readonly ConcurrentDictionary<string, IFxRateSnapshot> _history = new(StringComparer.Ordinal);
-   private readonly Queue<(string SnapshotId, long Version)> _evictionOrder = new();
+   private readonly LinkedList<string> _evictionList = new();
+   private readonly Dictionary<string, LinkedListNode<string>> _evictionNodes = new(StringComparer.Ordinal);
    private readonly int _maxRetainedSnapshots;
    private readonly TimeProvider _timeProvider;
    private readonly MoneyObserverDispatcher _dispatcher;
@@ -99,28 +101,31 @@ public sealed class InMemoryFxRateStore : IMutableFxRateStore
          }
          else
          {
-            Volatile.Write(ref _current, snapshot);
             _history[snapshot.SnapshotId] = snapshot;
-            _evictionOrder.Enqueue((snapshot.SnapshotId, snapshot.Version));
 
-            while (_history.Count > _maxRetainedSnapshots && _evictionOrder.TryDequeue(out var oldest))
+            if (_evictionNodes.TryGetValue(snapshot.SnapshotId, out var existingNode))
             {
-               if (_history.TryGetValue(oldest.SnapshotId, out var existing)
-                   && existing.Version == oldest.Version
-                   && !ReferenceEquals(existing, snapshot))
-               {
-                  _history.TryRemove(oldest.SnapshotId, out _);
-               }
+               _evictionList.Remove(existingNode);
+               _evictionList.AddLast(existingNode);
+            }
+            else
+            {
+               var node = _evictionList.AddLast(snapshot.SnapshotId);
+               _evictionNodes[snapshot.SnapshotId] = node;
             }
 
-            while (_evictionOrder.Count > _maxRetainedSnapshots * 2 && _evictionOrder.TryPeek(out var head))
+            Volatile.Write(ref _current, snapshot);
+
+            while (_evictionList.Count > _maxRetainedSnapshots && _evictionList.First is { } oldestNode)
             {
-               if (_history.TryGetValue(head.SnapshotId, out var live) && live.Version == head.Version)
+               if (string.Equals(oldestNode.Value, snapshot.SnapshotId, StringComparison.Ordinal))
                {
                   break;
                }
 
-               _evictionOrder.Dequeue();
+               _evictionList.RemoveFirst();
+               _evictionNodes.Remove(oldestNode.Value);
+               _history.TryRemove(oldestNode.Value, out _);
             }
          }
       }
@@ -184,6 +189,54 @@ public sealed class InMemoryFxRateStore : IMutableFxRateStore
       if (snapshot.Count <= 0)
       {
          return MoneyError.Create(MoneyErrorCode.FxSnapshotInvalid, "FX snapshot must contain at least one rate.");
+      }
+
+      if (snapshot is FxRateSnapshot)
+      {
+         return null;
+      }
+
+      if (string.IsNullOrWhiteSpace(snapshot.Source))
+      {
+         return MoneyError.Create(MoneyErrorCode.FxSnapshotInvalid, "FX snapshot Source cannot be empty.");
+      }
+
+      if (string.IsNullOrWhiteSpace(snapshot.FingerprintSha256Hex))
+      {
+         return MoneyError.Create(MoneyErrorCode.FxSnapshotInvalid, "FX snapshot FingerprintSha256Hex cannot be empty.");
+      }
+
+      if (snapshot.PivotCurrency != CurrencyCode.None && !CurrencyRegistry.IsDefined(snapshot.PivotCurrency))
+      {
+         return MoneyError.InvalidCurrency(snapshot.PivotCurrency);
+      }
+
+      var rates = snapshot.Rates;
+
+      if (rates.Length != snapshot.Count)
+      {
+         return MoneyError.Create(MoneyErrorCode.FxSnapshotInvalid, "FX snapshot Count does not match Rates length.");
+      }
+
+      HashSet<uint>? seenPairs = rates.Length > 1 ? new HashSet<uint>(rates.Length) : null;
+
+      for (var i = 0; i < rates.Length; i++)
+      {
+         var rate = rates[i];
+
+         if (!rate.IsValid)
+         {
+            return MoneyError.Create(MoneyErrorCode.FxSnapshotInvalid, "FX snapshot contains an uninitialized or invalid rate entry.");
+         }
+
+         if (seenPairs is not null && !seenPairs.Add(FxRateSnapshot.PackPairKey(rate.BaseCurrency, rate.QuoteCurrency)))
+         {
+            return MoneyError.Create(
+               MoneyErrorCode.FxSnapshotInvalid,
+               $"Duplicate FX pair '{rate.BaseCurrency.ToFastString()}/{rate.QuoteCurrency.ToFastString()}' in snapshot.",
+               rate.BaseCurrency,
+               rate.QuoteCurrency);
+         }
       }
 
       return null;

@@ -13,6 +13,8 @@ Provides C# 14 `extension(ref ValidationContext context)` helpers integrating di
 | `ValidateMoneyRange` | Valid currency, matching range currency, inclusive `[min, max]` bounds | `money.invalid_currency`, `money.currency_mismatch`, `money.out_of_range` |
 | `ValidateMoneyAllowedCurrencies` | Currency membership in `ReadOnlySpan<CurrencyCode>` allowlist | `money.invalid_currency`, `money.currency_not_allowed` |
 | `ValidateBigMoney` | Same currency and sign guarantees for 128-bit `BigMoney` | `money.invalid_currency`, `money.currency_mismatch`, `money.must_be_positive`, `money.must_be_non_negative`, `money.must_not_be_zero` |
+| `ValidateBigMoneyRange` | Valid currency, matching range currency, inclusive `[min, max]` bounds for `BigMoney` | `money.invalid_currency`, `money.currency_mismatch`, `money.out_of_range` |
+| `ValidateBigMoneyAllowedCurrencies` | Currency membership in `ReadOnlySpan<CurrencyCode>` allowlist for `BigMoney` | `money.invalid_currency`, `money.currency_not_allowed` |
 | `ValidateFxRate` | Valid currencies and strictly positive rate (`1m` for identity) | `money.invalid_fx_rate` |
 | `ValidateAllocationWeights` | Non-empty, non-negative, strictly positive `Int128` sum | `money.invalid_allocation_weights` |
 | `ValidateBasisPoints` | Non-empty, non-negative, exact sum of `10_000` (100.00%) | `money.invalid_basis_points` |

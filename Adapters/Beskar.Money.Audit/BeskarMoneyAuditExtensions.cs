@@ -11,6 +11,9 @@ namespace Beskar.Money.Audit;
 /// </summary>
 public static class BeskarMoneyAuditExtensions
 {
+   private static readonly Func<IServiceProvider, IMoneyObserver> ForwardObserverFactory =
+      static sp => sp.GetRequiredService<BeskarAuditMoneyObserver>();
+
    extension(BeskarMoneyBuilder builder)
    {
       /// <summary>Registers <see cref="BeskarAuditMoneyObserver"/> forwarding monetary events to <see cref="IAuditRecorder"/>.</summary>
@@ -18,13 +21,16 @@ public static class BeskarMoneyAuditExtensions
       {
          ArgumentNullException.ThrowIfNull(builder);
 
-         var alreadyRegistered = false;
+         var hasForwardingObserver = false;
 
          for (var i = 0; i < builder.Services.Count; i++)
          {
-            if (builder.Services[i].ServiceType == typeof(BeskarAuditMoneyObserver))
+            var descriptor = builder.Services[i];
+
+            if (descriptor.ServiceType == typeof(IMoneyObserver)
+                && ReferenceEquals(descriptor.ImplementationFactory, ForwardObserverFactory))
             {
-               alreadyRegistered = true;
+               hasForwardingObserver = true;
                break;
             }
          }
@@ -33,9 +39,9 @@ public static class BeskarMoneyAuditExtensions
             sp.GetRequiredService<IAuditRecorder>(),
             recordConversions)));
 
-         if (!alreadyRegistered)
+         if (!hasForwardingObserver)
          {
-            builder.Services.AddSingleton<IMoneyObserver>(sp => sp.GetRequiredService<BeskarAuditMoneyObserver>());
+            builder.Services.AddSingleton(ForwardObserverFactory);
          }
 
          return builder;

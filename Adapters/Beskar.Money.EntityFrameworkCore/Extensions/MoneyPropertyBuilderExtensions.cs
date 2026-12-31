@@ -25,6 +25,11 @@ public static class MoneyPropertyBuilderExtensions
          ArgumentException.ThrowIfNullOrWhiteSpace(minorUnitsColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(currencyColumnName);
 
+         if (string.Equals(minorUnitsColumnName, currencyColumnName, StringComparison.OrdinalIgnoreCase))
+         {
+            throw new ArgumentException("Minor units and currency column names must be distinct.", nameof(currencyColumnName));
+         }
+
          var minorProp = builder.Property(x => x.MinorUnits)
             .HasColumnName(minorUnitsColumnName);
 
@@ -53,6 +58,11 @@ public static class MoneyPropertyBuilderExtensions
          ArgumentNullException.ThrowIfNull(builder);
          ArgumentException.ThrowIfNullOrWhiteSpace(minorUnitsColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(currencyColumnName);
+
+         if (string.Equals(minorUnitsColumnName, currencyColumnName, StringComparison.OrdinalIgnoreCase))
+         {
+            throw new ArgumentException("Minor units and currency column names must be distinct.", nameof(currencyColumnName));
+         }
 
          var minorProp = builder.Property(x => x.MinorUnits)
             .HasColumnName(minorUnitsColumnName)
@@ -89,6 +99,13 @@ public static class MoneyPropertyBuilderExtensions
          ArgumentException.ThrowIfNullOrWhiteSpace(baseCurrencyColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(quoteCurrencyColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(rateColumnName);
+
+         if (string.Equals(baseCurrencyColumnName, quoteCurrencyColumnName, StringComparison.OrdinalIgnoreCase)
+             || string.Equals(baseCurrencyColumnName, rateColumnName, StringComparison.OrdinalIgnoreCase)
+             || string.Equals(quoteCurrencyColumnName, rateColumnName, StringComparison.OrdinalIgnoreCase))
+         {
+            throw new ArgumentException("FX rate column names must be distinct.", nameof(rateColumnName));
+         }
 
          if (ratePrecision <= 0)
          {

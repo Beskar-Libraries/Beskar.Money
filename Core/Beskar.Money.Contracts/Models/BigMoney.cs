@@ -94,7 +94,12 @@ public readonly record struct BigMoney :
          return result.Success;
       }
 
-      throw new InvalidCurrencyException(currency, nameof(currency));
+      if (result.Error.Code == MoneyErrorCode.InvalidCurrency)
+      {
+         throw new InvalidCurrencyException(currency, nameof(currency));
+      }
+
+      throw new OverflowException(result.Error.Message);
    }
 
    /// <summary>Attempts to create a <see cref="BigMoney"/> from a major-unit <see cref="decimal"/> using exact 128-bit scaling and explicit rounding.</summary>
@@ -108,15 +113,17 @@ public readonly record struct BigMoney :
          return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      var signedMantissa = ExtractSignedMantissa(majorAmount, out var scale);
+      MoneyRounding.ValidateMode(rounding);
+
+      var signedMantissa = MoneyRounding.ExtractSignedMantissa(majorAmount, out var scale);
 
       if (scale <= meta.MinorUnitDigits)
       {
-         var minorUnits = signedMantissa * PowerOf10Int128(meta.MinorUnitDigits - scale);
+         var minorUnits = signedMantissa * MoneyRounding.PowerOf10Int128(meta.MinorUnitDigits - scale);
          return new Result<BigMoney, MoneyError>(new BigMoney(minorUnits, currency));
       }
 
-      var denominator = PowerOf10Int128(scale - meta.MinorUnitDigits);
+      var denominator = MoneyRounding.PowerOf10Int128(scale - meta.MinorUnitDigits);
       var rounded = MoneyRounding.RoundRational(signedMantissa, denominator, rounding);
       return new Result<BigMoney, MoneyError>(new BigMoney(rounded, currency));
    }
@@ -129,15 +136,15 @@ public readonly record struct BigMoney :
          return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      var signedMantissa = ExtractSignedMantissa(majorAmount, out var scale);
+      var signedMantissa = MoneyRounding.ExtractSignedMantissa(majorAmount, out var scale);
 
       if (scale <= meta.MinorUnitDigits)
       {
-         var minorUnits = signedMantissa * PowerOf10Int128(meta.MinorUnitDigits - scale);
+         var minorUnits = signedMantissa * MoneyRounding.PowerOf10Int128(meta.MinorUnitDigits - scale);
          return new Result<BigMoney, MoneyError>(new BigMoney(minorUnits, currency));
       }
 
-      var denominator = PowerOf10Int128(scale - meta.MinorUnitDigits);
+      var denominator = MoneyRounding.PowerOf10Int128(scale - meta.MinorUnitDigits);
 
       if (signedMantissa % denominator != 0)
       {
@@ -157,30 +164,37 @@ public readonly record struct BigMoney :
          return new Result<decimal, MoneyError>(MoneyError.InvalidCurrency(Currency));
       }
 
-      var factor = (Int128)meta.MinorUnitFactor;
-      var major = MinorUnits / factor;
-      var remainder = MinorUnits % factor;
+      var isNegative = MinorUnits < 0;
+      var absMinor = GetAbsMinorUnits(MinorUnits);
+      var reduced = absMinor;
+      var scale = meta.MinorUnitDigits;
 
-      if (major < (Int128)decimal.MinValue || major > (Int128)decimal.MaxValue)
+      while (scale > 0 && reduced % 10 == 0)
+      {
+         reduced /= 10;
+         scale--;
+      }
+
+      var maxDecimalMantissa = (UInt128)decimal.MaxValue;
+
+      if (reduced <= maxDecimalMantissa)
+      {
+         var lo = (int)(uint)reduced;
+         var mid = (int)(uint)(reduced >> 32);
+         var hi = (int)(uint)(reduced >> 64);
+         return new Result<decimal, MoneyError>(new decimal(lo, mid, hi, isNegative, scale));
+      }
+
+      var factor = (UInt128)meta.MinorUnitFactor;
+      var absMajor = absMinor / factor;
+      var hasRemainder = (absMinor % factor) != 0;
+
+      if (absMajor > maxDecimalMantissa || (absMajor == maxDecimalMantissa && hasRemainder))
       {
          return new Result<decimal, MoneyError>(MoneyError.Overflow("BigMoney value exceeds decimal major-unit range.", Currency));
       }
 
-      try
-      {
-         var value = (decimal)major;
-
-         if (remainder != 0)
-         {
-            value += (decimal)(long)remainder / meta.MinorUnitFactor;
-         }
-
-         return new Result<decimal, MoneyError>(value);
-      }
-      catch (OverflowException)
-      {
-         return new Result<decimal, MoneyError>(MoneyError.Overflow("BigMoney value exceeds decimal major-unit range.", Currency));
-      }
+      return new Result<decimal, MoneyError>(MoneyError.PrecisionLoss("BigMoney value exceeds exact 96-bit decimal precision.", Currency));
    }
 
    /// <summary>Attempts to narrow this <see cref="BigMoney"/> to a 64-bit <see cref="Money"/> without throwing.</summary>
@@ -333,10 +347,26 @@ public readonly record struct BigMoney :
          return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(Currency));
       }
 
+      MoneyRounding.ValidateMode(rounding);
+
+      if (MinorUnits == 0 || basisPoints == 0)
+      {
+         return new Result<BigMoney, MoneyError>(new BigMoney(0, Currency));
+      }
+
       try
       {
-         var numerator = checked(MinorUnits * basisPoints);
-         var rounded = MoneyRounding.RoundRational(numerator, 10_000, rounding);
+         var q = MinorUnits / 10_000;
+         var r = MinorUnits % 10_000;
+
+         var remProduct = r * basisPoints;
+         var q2 = remProduct / 10_000;
+         var r2 = remProduct % 10_000;
+
+         var totalQuotient = checked((q * basisPoints) + q2);
+         var isNegative = (MinorUnits < 0) ^ (basisPoints < 0);
+         var rounded = MoneyRounding.RoundQuotientAndRemainder(totalQuotient, r2, 10_000, isNegative, rounding);
+
          return new Result<BigMoney, MoneyError>(new BigMoney(rounded, Currency));
       }
       catch (OverflowException)
@@ -365,9 +395,17 @@ public readonly record struct BigMoney :
          return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      if (defaultCurrency != CurrencyCode.None && defaultCurrency != currency)
+      if (defaultCurrency != CurrencyCode.None)
       {
-         return new Result<BigMoney, MoneyError>(MoneyError.CurrencyMismatch(defaultCurrency, currency));
+         if (!CurrencyRegistry.IsDefined(defaultCurrency))
+         {
+            return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(defaultCurrency));
+         }
+
+         if (defaultCurrency != currency)
+         {
+            return new Result<BigMoney, MoneyError>(MoneyError.CurrencyMismatch(defaultCurrency, currency));
+         }
       }
 
       Int128 sum = 0;
@@ -797,35 +835,6 @@ public readonly record struct BigMoney :
       }
 
       return TryParse(chars, provider, out result);
-   }
-
-   private static Int128 ExtractSignedMantissa(decimal value, out int scale)
-   {
-      Span<int> bits = stackalloc int[4];
-      decimal.GetBits(value, bits);
-
-      var lo = (uint)bits[0];
-      var mid = (uint)bits[1];
-      var hi = (uint)bits[2];
-      var flags = bits[3];
-
-      var isNegative = (flags & unchecked((int)0x80000000)) != 0;
-      scale = (flags >> 16) & 0x7F;
-
-      var magnitude = ((UInt128)hi << 64) | ((UInt128)mid << 32) | lo;
-      return isNegative ? -(Int128)magnitude : (Int128)magnitude;
-   }
-
-   private static Int128 PowerOf10Int128(int exponent)
-   {
-      Int128 value = 1;
-
-      for (var i = 0; i < exponent; i++)
-      {
-         value *= 10;
-      }
-
-      return value;
    }
 
    private static Result<BigMoney, MoneyError> TryParseAmountSpan(ReadOnlySpan<char> span, CurrencyCode currency)

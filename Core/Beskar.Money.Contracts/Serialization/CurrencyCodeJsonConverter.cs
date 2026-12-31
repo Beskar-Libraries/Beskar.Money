@@ -52,4 +52,38 @@ public sealed class CurrencyCodeJsonConverter : JsonConverter<CurrencyCode>
 
       writer.WriteStringValue(value.ToFastString());
    }
+
+   /// <inheritdoc />
+   public override CurrencyCode ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+   {
+      if (!reader.HasValueSequence && !reader.ValueIsEscaped)
+      {
+         if (CurrencyRegistry.TryParseCode(reader.ValueSpan, out var parsed))
+         {
+            return parsed;
+         }
+      }
+      else
+      {
+         var text = reader.GetString();
+
+         if (text is not null && CurrencyRegistry.TryParseCode(text.AsSpan(), out var parsed))
+         {
+            return parsed;
+         }
+      }
+
+      throw new JsonException("Invalid ISO 4217 currency code property name.");
+   }
+
+   /// <inheritdoc />
+   public override void WriteAsPropertyName(Utf8JsonWriter writer, CurrencyCode value, JsonSerializerOptions options)
+   {
+      if (!CurrencyRegistry.IsDefined(value))
+      {
+         throw new JsonException("Cannot serialize undefined CurrencyCode property name.");
+      }
+
+      writer.WritePropertyName(value.ToFastString());
+   }
 }

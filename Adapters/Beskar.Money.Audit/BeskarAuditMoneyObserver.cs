@@ -89,12 +89,22 @@ public sealed class BeskarAuditMoneyObserver : IMoneyObserver
 
                if (!string.IsNullOrEmpty(moneyEvent.SnapshotFingerprint))
                {
-                  fields.Add("snapshot_fingerprint", SanitizeField(moneyEvent.SnapshotFingerprint, 128));
+                  var sanitizedFingerprint = SanitizeField(moneyEvent.SnapshotFingerprint, 128);
+
+                  if (!string.IsNullOrWhiteSpace(sanitizedFingerprint))
+                  {
+                     fields.Add("snapshot_fingerprint", sanitizedFingerprint);
+                  }
                }
 
                if (!string.IsNullOrEmpty(moneyEvent.Detail))
                {
-                  fields.Add("detail", SanitizeField(moneyEvent.Detail, MaxSanitizedFieldLength));
+                  var sanitizedDetail = SanitizeField(moneyEvent.Detail, MaxSanitizedFieldLength);
+
+                  if (!string.IsNullOrWhiteSpace(sanitizedDetail))
+                  {
+                     fields.Add("detail", sanitizedDetail);
+                  }
                }
 
                if (!moneyEvent.Succeeded)
@@ -103,7 +113,12 @@ public sealed class BeskarAuditMoneyObserver : IMoneyObserver
 
                   if (!string.IsNullOrEmpty(moneyEvent.ErrorMessage))
                   {
-                     fields.Add("error_message", SanitizeField(moneyEvent.ErrorMessage, MaxSanitizedFieldLength));
+                     var sanitizedError = SanitizeField(moneyEvent.ErrorMessage, MaxSanitizedFieldLength);
+
+                     if (!string.IsNullOrWhiteSpace(sanitizedError))
+                     {
+                        fields.Add("error_message", sanitizedError);
+                     }
                   }
                }
             },

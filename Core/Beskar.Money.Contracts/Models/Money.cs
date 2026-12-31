@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -110,25 +111,27 @@ public readonly record struct Money :
          return new Result<Money, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      decimal scaled;
+      MoneyRounding.ValidateMode(rounding);
 
-      try
+      var signedMantissa = MoneyRounding.ExtractSignedMantissa(majorAmount, out var scale);
+      Int128 rounded;
+
+      if (scale <= meta.MinorUnitDigits)
       {
-         scaled = majorAmount * meta.MinorUnitFactor;
+         rounded = signedMantissa * MoneyRounding.PowerOf10Int128(meta.MinorUnitDigits - scale);
       }
-      catch (OverflowException)
+      else
       {
-         return new Result<Money, MoneyError>(MoneyError.Overflow("Major monetary amount overflowed minor-unit scaling.", currency));
-      }
-
-      var rounded = MoneyRounding.TryRoundToInt64(scaled, rounding, currency);
-
-      if (rounded.Failed)
-      {
-         return new Result<Money, MoneyError>(rounded.Error);
+         var denominator = MoneyRounding.PowerOf10Int128(scale - meta.MinorUnitDigits);
+         rounded = MoneyRounding.RoundRational(signedMantissa, denominator, rounding);
       }
 
-      return new Result<Money, MoneyError>(new Money(rounded.Success, currency));
+      if (rounded < long.MinValue || rounded > long.MaxValue)
+      {
+         return new Result<Money, MoneyError>(MoneyError.Overflow("Rounded monetary value exceeded Int64 minor-unit bounds.", currency));
+      }
+
+      return new Result<Money, MoneyError>(new Money((long)rounded, currency));
    }
 
    /// <summary>Attempts to create a <see cref="Money"/> from a major-unit <see cref="decimal"/>, failing if sub-minor precision would be lost.</summary>
@@ -139,30 +142,33 @@ public readonly record struct Money :
          return new Result<Money, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      decimal scaled;
+      var signedMantissa = MoneyRounding.ExtractSignedMantissa(majorAmount, out var scale);
+      Int128 exact;
 
-      try
+      if (scale <= meta.MinorUnitDigits)
       {
-         scaled = majorAmount * meta.MinorUnitFactor;
+         exact = signedMantissa * MoneyRounding.PowerOf10Int128(meta.MinorUnitDigits - scale);
       }
-      catch (OverflowException)
+      else
       {
-         return new Result<Money, MoneyError>(MoneyError.Overflow("Major monetary amount overflowed minor-unit scaling.", currency));
+         var denominator = MoneyRounding.PowerOf10Int128(scale - meta.MinorUnitDigits);
+
+         if (signedMantissa % denominator != 0)
+         {
+            return new Result<Money, MoneyError>(MoneyError.PrecisionLoss(
+               $"Amount '{majorAmount.ToString(CultureInfo.InvariantCulture)}' exceeds the {meta.MinorUnitDigits.ToString(CultureInfo.InvariantCulture)} minor-unit digits of '{currency.ToFastString()}'.",
+               currency));
+         }
+
+         exact = signedMantissa / denominator;
       }
 
-      if (decimal.Truncate(scaled) != scaled)
-      {
-         return new Result<Money, MoneyError>(MoneyError.PrecisionLoss(
-            $"Amount '{majorAmount.ToString(CultureInfo.InvariantCulture)}' exceeds the {meta.MinorUnitDigits.ToString(CultureInfo.InvariantCulture)} minor-unit digits of '{currency.ToFastString()}'.",
-            currency));
-      }
-
-      if (scaled < long.MinValue || scaled > long.MaxValue)
+      if (exact < long.MinValue || exact > long.MaxValue)
       {
          return new Result<Money, MoneyError>(MoneyError.Overflow("Exact major amount exceeded Int64 minor-unit bounds.", currency));
       }
 
-      return new Result<Money, MoneyError>(new Money(decimal.ToInt64(scaled), currency));
+      return new Result<Money, MoneyError>(new Money((long)exact, currency));
    }
 
    /// <summary>Converts this monetary value to an exact major-unit <see cref="decimal"/>.</summary>
@@ -294,25 +300,39 @@ public readonly record struct Money :
          return new Result<Money, MoneyError>(MoneyError.InvalidCurrency(Currency));
       }
 
-      decimal product;
+      MoneyRounding.ValidateMode(rounding);
+
+      var mantissa = MoneyRounding.ExtractSignedMantissa(factor, out var scale);
+
+      if (MinorUnits == 0 || mantissa == 0)
+      {
+         return new Result<Money, MoneyError>(new Money(0L, Currency));
+      }
+
+      var denominator = MoneyRounding.PowerOf10Int128(scale);
 
       try
       {
-         product = MinorUnits * factor;
+         var numerator = checked((Int128)MinorUnits * mantissa);
+         var rounded = MoneyRounding.RoundRational(numerator, denominator, rounding);
+
+         if (rounded < long.MinValue || rounded > long.MaxValue)
+         {
+            return new Result<Money, MoneyError>(MoneyError.Overflow("Rounded monetary value exceeded Int64 minor-unit bounds.", Currency));
+         }
+
+         return new Result<Money, MoneyError>(new Money((long)rounded, Currency));
       }
       catch (OverflowException)
       {
-         return new Result<Money, MoneyError>(MoneyError.Overflow("Monetary decimal multiplication overflowed decimal range.", Currency));
+         var bigNum = (BigInteger)MinorUnits * (BigInteger)mantissa;
+         var bigDen = (BigInteger)denominator;
+         var bigRounded = MoneyRounding.TryRoundBigRationalToInt64(bigNum, bigDen, rounding, Currency);
+
+         return bigRounded.HasValue
+            ? new Result<Money, MoneyError>(new Money(bigRounded.Success, Currency))
+            : new Result<Money, MoneyError>(bigRounded.Error);
       }
-
-      var rounded = MoneyRounding.TryRoundToInt64(product, rounding, Currency);
-
-      if (rounded.Failed)
-      {
-         return new Result<Money, MoneyError>(rounded.Error);
-      }
-
-      return new Result<Money, MoneyError>(new Money(rounded.Success, Currency));
    }
 
    /// <summary>Attempts to multiply by an exact integer basis-points ratio (<c>10_000</c> bps = 100%) using 128-bit integer math.</summary>
@@ -342,30 +362,58 @@ public readonly record struct Money :
          return new Result<Money, MoneyError>(MoneyError.InvalidCurrency(Currency));
       }
 
-      if (divisor == 0m)
+      MoneyRounding.ValidateMode(rounding);
+
+      var mantissa = MoneyRounding.ExtractSignedMantissa(divisor, out var scale);
+
+      if (mantissa == 0)
       {
          return new Result<Money, MoneyError>(MoneyError.DivisionByZero("Cannot divide monetary value by zero.", Currency));
       }
 
-      decimal quotient;
+      if (MinorUnits == 0)
+      {
+         return new Result<Money, MoneyError>(new Money(0L, Currency));
+      }
+
+      var scaleFactor = MoneyRounding.PowerOf10Int128(scale);
+      var divisorNegative = mantissa < 0;
+      var positiveDen = divisorNegative ? -mantissa : mantissa;
 
       try
       {
-         quotient = MinorUnits / divisor;
+         var numerator = checked((Int128)MinorUnits * scaleFactor);
+
+         if (divisorNegative)
+         {
+            numerator = checked(-numerator);
+         }
+
+         var rounded = MoneyRounding.RoundRational(numerator, positiveDen, rounding);
+
+         if (rounded < long.MinValue || rounded > long.MaxValue)
+         {
+            return new Result<Money, MoneyError>(MoneyError.Overflow("Rounded monetary value exceeded Int64 minor-unit bounds.", Currency));
+         }
+
+         return new Result<Money, MoneyError>(new Money((long)rounded, Currency));
       }
       catch (OverflowException)
       {
-         return new Result<Money, MoneyError>(MoneyError.Overflow("Monetary division overflowed decimal range.", Currency));
+         var bigNum = (BigInteger)MinorUnits * (BigInteger)scaleFactor;
+
+         if (divisorNegative)
+         {
+            bigNum = -bigNum;
+         }
+
+         var bigDen = (BigInteger)positiveDen;
+         var bigRounded = MoneyRounding.TryRoundBigRationalToInt64(bigNum, bigDen, rounding, Currency);
+
+         return bigRounded.HasValue
+            ? new Result<Money, MoneyError>(new Money(bigRounded.Success, Currency))
+            : new Result<Money, MoneyError>(bigRounded.Error);
       }
-
-      var rounded = MoneyRounding.TryRoundToInt64(quotient, rounding, Currency);
-
-      if (rounded.Failed)
-      {
-         return new Result<Money, MoneyError>(rounded.Error);
-      }
-
-      return new Result<Money, MoneyError>(new Money(rounded.Success, Currency));
    }
 
    /// <summary>Computes an overflow-free sum of a span of same-currency monetary amounts using 128-bit accumulation.</summary>
@@ -388,9 +436,17 @@ public readonly record struct Money :
          return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(currency));
       }
 
-      if (defaultCurrency != CurrencyCode.None && defaultCurrency != currency)
+      if (defaultCurrency != CurrencyCode.None)
       {
-         return new Result<BigMoney, MoneyError>(MoneyError.CurrencyMismatch(defaultCurrency, currency));
+         if (!CurrencyRegistry.IsDefined(defaultCurrency))
+         {
+            return new Result<BigMoney, MoneyError>(MoneyError.InvalidCurrency(defaultCurrency));
+         }
+
+         if (defaultCurrency != currency)
+         {
+            return new Result<BigMoney, MoneyError>(MoneyError.CurrencyMismatch(defaultCurrency, currency));
+         }
       }
 
       Int128 sum = 0;

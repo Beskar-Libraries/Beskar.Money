@@ -117,6 +117,18 @@ public sealed class MoneyJsonConverter : JsonConverter<Money>
          }
          else
          {
+            var propName = reader.GetString();
+
+            if (string.Equals(propName, "minorUnits", StringComparison.OrdinalIgnoreCase))
+            {
+               throw new JsonException("Ambiguous or duplicate case-variant 'minorUnits' property in Money JSON object.");
+            }
+
+            if (string.Equals(propName, "currency", StringComparison.OrdinalIgnoreCase))
+            {
+               throw new JsonException("Ambiguous or duplicate case-variant 'currency' property in Money JSON object.");
+            }
+
             if (!reader.Read())
             {
                throw new JsonException("Unexpected end of JSON while skipping unknown Money property.");

@@ -21,6 +21,8 @@ public sealed class TestBillingEntity
 
    public FxRate AppliedRate { get; set; }
 
+   public FxRate? OptionalRate { get; set; }
+
    public CurrencyCode ReportingCurrency { get; set; }
 
    public CurrencyCode? SettlementCurrency { get; set; }

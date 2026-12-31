@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 using Beskar.Memory.Results;
 using Beskar.Money.Contracts.Enums;
 using Beskar.Money.Contracts.Interfaces;
@@ -50,8 +51,8 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
    private readonly byte[] _snapshotTopicUtf8;
    private readonly Lock _stateLock = new();
    private readonly Lock _keyLock = new();
-   private readonly SemaphoreSlim _startGate = new(1, 1);
 
+   private TaskCompletionSource? _inFlightStart;
    private IDisposable? _handlerRegistration;
    private bool _subscribed;
    private long _totalPublished;
@@ -82,10 +83,31 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       {
          _options.Validate();
 
+         var prefix = _options.TopicPrefix.TrimEnd('/');
+         var ns = _options.Namespace.Trim('/');
+
+         _snapshotTopic = $"{prefix}/{ns}/fx/current";
+         _snapshotTopicUtf8 = Encoding.UTF8.GetBytes(_snapshotTopic);
+         _nodeIdUtf8 = Encoding.UTF8.GetBytes(_options.NodeId);
+         _signatureHeaderUtf8 = Encoding.UTF8.GetBytes(_options.SignatureHeaderName);
+         _timestampHeaderUtf8 = Encoding.UTF8.GetBytes(_options.TimestampHeaderName);
+         _nonceHeaderUtf8 = Encoding.UTF8.GetBytes(_options.NonceHeaderName);
+         _ttlHeaderUtf8 = Encoding.UTF8.GetBytes(_options.TtlHeaderName);
+         _replayCache = new BoundedReplayNonceCache(_options.MaxReplayCacheSize);
+
          if (_options.HmacKey is { Length: > 0 } key)
          {
             _hmacKey = [.. key];
          }
+      }
+      catch
+      {
+         if (_hmacKey is not null)
+         {
+            CryptographicOperations.ZeroMemory(_hmacKey);
+         }
+
+         throw;
       }
       finally
       {
@@ -95,18 +117,6 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
             _options.HmacKey = null;
          }
       }
-
-      var prefix = _options.TopicPrefix.TrimEnd('/');
-      var ns = _options.Namespace.Trim('/');
-
-      _snapshotTopic = $"{prefix}/{ns}/fx/current";
-      _snapshotTopicUtf8 = Encoding.UTF8.GetBytes(_snapshotTopic);
-      _nodeIdUtf8 = Encoding.UTF8.GetBytes(_options.NodeId);
-      _signatureHeaderUtf8 = Encoding.UTF8.GetBytes(_options.SignatureHeaderName);
-      _timestampHeaderUtf8 = Encoding.UTF8.GetBytes(_options.TimestampHeaderName);
-      _nonceHeaderUtf8 = Encoding.UTF8.GetBytes(_options.NonceHeaderName);
-      _ttlHeaderUtf8 = Encoding.UTF8.GetBytes(_options.TtlHeaderName);
-      _replayCache = new BoundedReplayNonceCache(_options.MaxReplayCacheSize);
    }
 
    /// <summary>Gets the canonical MQTT topic used for retained FX snapshot replication.</summary>
@@ -134,69 +144,103 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
          return;
       }
 
-      await _startGate.WaitAsync(ct).ConfigureAwait(false);
-
-      try
+      while (true)
       {
-         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+         Task? pendingStart = null;
+         TaskCompletionSource? ownStart = null;
 
          lock (_stateLock)
          {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             if (_subscribed)
             {
                return;
             }
-         }
 
-         var registration = _client.AddMessageReceiveHandler(HandleIncomingMessageAsync);
-
-         var subOptions = SubscribeOptions.Create()
-            .WithTopicFilter(
-               _snapshotTopic,
-               _options.QualityOfService,
-               noLocal: false,
-               retainAsPublished: true,
-               retainHandling: RetainHandlingType.SendAtSubscription)
-            .Build();
-
-         var subResult = await _client.SubscribeAsync(subOptions, ct).ConfigureAwait(false);
-
-         if (subResult.Failed)
-         {
-            registration.Dispose();
-            throw new InvalidOperationException($"Failed to subscribe to MQTT FX topic '{_snapshotTopic}': {subResult.Error.Detail}");
-         }
-
-         var shouldCleanup = false;
-
-         lock (_stateLock)
-         {
-            if (Volatile.Read(ref _disposed) != 0)
+            if (_inFlightStart is not null)
             {
-               shouldCleanup = true;
+               pendingStart = _inFlightStart.Task;
             }
             else
             {
-               _handlerRegistration = registration;
-               _subscribed = true;
+               ownStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+               _inFlightStart = ownStart;
             }
          }
 
-         if (shouldCleanup)
+         if (pendingStart is not null)
          {
-            registration.Dispose();
-            await TryUnsubscribeQuietlyAsync().ConfigureAwait(false);
+            await pendingStart.WaitAsync(ct).ConfigureAwait(false);
+            continue;
          }
-      }
-      finally
-      {
+
+         IDisposable? registration = null;
+
          try
          {
-            _startGate.Release();
+            registration = _client.AddMessageReceiveHandler(HandleIncomingMessageAsync);
+
+            var subOptions = SubscribeOptions.Create()
+               .WithTopicFilter(
+                  _snapshotTopic,
+                  _options.QualityOfService,
+                  noLocal: false,
+                  retainAsPublished: true,
+                  retainHandling: RetainHandlingType.SendAtSubscription)
+               .Build();
+
+            var subResult = await _client.SubscribeAsync(subOptions, ct).ConfigureAwait(false);
+
+            if (subResult.Failed)
+            {
+               registration.Dispose();
+               registration = null;
+               throw new InvalidOperationException($"Failed to subscribe to MQTT FX topic '{_snapshotTopic}': {subResult.Error.Detail}");
+            }
+
+            var shouldCleanup = false;
+
+            lock (_stateLock)
+            {
+               if (Volatile.Read(ref _disposed) != 0)
+               {
+                  shouldCleanup = true;
+               }
+               else
+               {
+                  _handlerRegistration = registration;
+                  registration = null;
+                  _subscribed = true;
+               }
+            }
+
+            if (shouldCleanup)
+            {
+               registration?.Dispose();
+               registration = null;
+               await TryUnsubscribeQuietlyAsync().ConfigureAwait(false);
+               throw new ObjectDisposedException(nameof(MqttFxRateClusterSync));
+            }
+
+            return;
          }
-         catch (ObjectDisposedException)
+         catch
          {
-            // ignored
+            registration?.Dispose();
+            throw;
+         }
+         finally
+         {
+            lock (_stateLock)
+            {
+               if (ReferenceEquals(_inFlightStart, ownStart))
+               {
+                  _inFlightStart = null;
+               }
+            }
+
+            ownStart?.TrySetResult();
          }
       }
    }
@@ -230,12 +274,28 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       ArgumentNullException.ThrowIfNull(snapshot);
       ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-      var wireRates = new FxSnapshotWireRate[snapshot.Count];
       var ratesSpan = snapshot.Rates;
+
+      if (string.IsNullOrWhiteSpace(snapshot.SnapshotId)
+          || string.IsNullOrWhiteSpace(snapshot.Source)
+          || snapshot.Version <= 0
+          || snapshot.ExpiresAtUtc.UtcTicks <= snapshot.AsOfUtc.UtcTicks
+          || ratesSpan.IsEmpty)
+      {
+         throw new ArgumentException("Snapshot metadata or rates are invalid for broadcast.", nameof(snapshot));
+      }
+
+      var wireRates = new FxSnapshotWireRate[ratesSpan.Length];
 
       for (var i = 0; i < ratesSpan.Length; i++)
       {
          var r = ratesSpan[i];
+
+         if (!r.IsValid)
+         {
+            throw new ArgumentException("Snapshot contains an invalid FX rate entry.", nameof(snapshot));
+         }
+
          wireRates[i] = new FxSnapshotWireRate(r.BaseCurrency, r.QuoteCurrency, r.Rate);
       }
 
@@ -335,8 +395,6 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       }
       finally
       {
-         _startGate.Dispose();
-
          lock (_keyLock)
          {
             if (_hmacKey is not null)
@@ -433,7 +491,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       if (!MqttFxCanonicalSignature.TryGetSingleUserPropertyString(message.UserProperties, _timestampHeaderUtf8, out var tsText, out var tsDup)
           || tsDup
-          || !long.TryParse(tsText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var timestampMs)
+          || !long.TryParse(tsText, NumberStyles.None, CultureInfo.InvariantCulture, out var timestampMs)
           || timestampMs <= 0)
       {
          await RejectAsync(MoneyErrorCode.ReplayDetected, "Incoming FX snapshot message had missing, duplicate, or malformed timestamp header.", ct).ConfigureAwait(false);
@@ -442,7 +500,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       if (!MqttFxCanonicalSignature.TryGetSingleUserPropertyString(message.UserProperties, _ttlHeaderUtf8, out var ttlText, out var ttlDup)
           || ttlDup
-          || !uint.TryParse(ttlText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var declaredTtlSeconds)
+          || !uint.TryParse(ttlText, NumberStyles.None, CultureInfo.InvariantCulture, out var declaredTtlSeconds)
           || declaredTtlSeconds == 0)
       {
          await RejectAsync(MoneyErrorCode.SignatureInvalid, "Incoming FX snapshot message had missing, duplicate, or invalid TTL header.", ct).ConfigureAwait(false);
@@ -457,7 +515,8 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       if (!MqttFxCanonicalSignature.TryGetSingleUserPropertyValue(message.UserProperties, _nonceHeaderUtf8, out var nonceBytes, out var nonceDup)
           || nonceDup
-          || nonceBytes.Length is < 16 or > 128)
+          || nonceBytes.Length is < 16 or > 128
+          || !Utf8.IsValid(nonceBytes.Span))
       {
          await RejectAsync(MoneyErrorCode.ReplayDetected, "Incoming FX snapshot message had missing, duplicate, or invalid nonce header.", ct).ConfigureAwait(false);
          return;
@@ -536,7 +595,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       var expiresAtMs = timestampMs + ttlMs;
 
-      if ((Int128)timestampMs - nowUtcMs > maxSkewMs || nowUtcMs > expiresAtMs)
+      if ((Int128)timestampMs - nowUtcMs > maxSkewMs || nowUtcMs >= expiresAtMs)
       {
          await RejectAsync(MoneyErrorCode.ReplayDetected, "Incoming FX snapshot message timestamp fell outside valid TTL or clock-skew window.", ct).ConfigureAwait(false);
          return;
@@ -544,7 +603,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       var nonceKey = Encoding.UTF8.GetString(nonceBytes.Span);
 
-      if (!_replayCache.TryAccept(nonceKey, timestampMs, expiresAtMs, nowUtcMs))
+      if (!_replayCache.TryAccept(nonceKey, timestampMs, expiresAtMs, nowUtcMs, out var nonceGeneration))
       {
          await RejectAsync(MoneyErrorCode.ReplayDetected, "Incoming FX snapshot nonce was rejected by replay protection.", ct).ConfigureAwait(false);
          return;
@@ -558,14 +617,14 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       }
       catch (JsonException)
       {
-         _replayCache.Rollback(nonceKey);
+         _replayCache.Rollback(nonceKey, nonceGeneration);
          await RejectAsync(MoneyErrorCode.FxSnapshotInvalid, "Incoming FX snapshot JSON payload was malformed.", ct).ConfigureAwait(false);
          return;
       }
 
       if (wire is null || wire.Rates is null)
       {
-         _replayCache.Rollback(nonceKey);
+         _replayCache.Rollback(nonceKey, nonceGeneration);
          await RejectAsync(MoneyErrorCode.FxSnapshotInvalid, "Incoming FX snapshot payload was empty.", ct).ConfigureAwait(false);
          return;
       }
@@ -581,6 +640,14 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       for (var i = 0; i < wire.Rates.Length; i++)
       {
          var r = wire.Rates[i];
+
+         if (r is null)
+         {
+            _replayCache.Rollback(nonceKey, nonceGeneration);
+            await RejectAsync(MoneyErrorCode.FxSnapshotInvalid, "Incoming FX snapshot payload contained a null rate entry.", ct).ConfigureAwait(false);
+            return;
+         }
+
          builder.AddRate(r.BaseCurrency, r.QuoteCurrency, r.Rate);
       }
 
@@ -588,7 +655,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       if (built.Failed)
       {
-         _replayCache.Rollback(nonceKey);
+         _replayCache.Rollback(nonceKey, nonceGeneration);
          await RejectAsync(built.Error.Code, built.Error.Message, ct).ConfigureAwait(false);
          return;
       }
@@ -597,7 +664,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
 
       if (!MqttFxCanonicalSignature.FixedTimeEqualsAscii(snapshot.FingerprintSha256Hex, wire.FingerprintSha256Hex))
       {
-         _replayCache.Rollback(nonceKey);
+         _replayCache.Rollback(nonceKey, nonceGeneration);
          await RejectAsync(MoneyErrorCode.SignatureInvalid, "Reconstructed FX snapshot fingerprint did not match wire fingerprint.", ct).ConfigureAwait(false);
          return;
       }
@@ -611,7 +678,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       }
       catch
       {
-         _replayCache.Rollback(nonceKey);
+         _replayCache.Rollback(nonceKey, nonceGeneration);
          throw;
       }
 
@@ -619,7 +686,7 @@ public sealed partial class MqttFxRateClusterSync : IAsyncDisposable, IDisposabl
       {
          if (publishOutcome.Error.Code != MoneyErrorCode.FxVersionRegression)
          {
-            _replayCache.Rollback(nonceKey);
+            _replayCache.Rollback(nonceKey, nonceGeneration);
          }
 
          await RejectAsync(publishOutcome.Error.Code, publishOutcome.Error.Message, ct).ConfigureAwait(false);

@@ -112,6 +112,11 @@ public static class MoneyAllocator
          return new Result<int, MoneyError>(MoneyError.Create(MoneyErrorCode.InvalidWeights, "Allocation weights cannot be empty.", total.Currency));
       }
 
+      if (destination.Length < weights.Length)
+      {
+         return new Result<int, MoneyError>(MoneyError.Create(MoneyErrorCode.DestinationTooSmall, "Allocation destination span is smaller than weight count.", total.Currency));
+      }
+
       if (weights.Length <= StackAllocThreshold)
       {
          Span<long> widened = stackalloc long[weights.Length];
@@ -373,6 +378,23 @@ public static class MoneyAllocator
       if (weights.IsEmpty)
       {
          return new Result<Money[], MoneyError>(MoneyError.Create(MoneyErrorCode.InvalidWeights, "Allocation weights cannot be empty.", total.Currency));
+      }
+
+      Int128 totalWeight = 0;
+
+      for (var i = 0; i < weights.Length; i++)
+      {
+         if (weights[i] < 0)
+         {
+            return new Result<Money[], MoneyError>(MoneyError.Create(MoneyErrorCode.InvalidWeights, "Allocation weights cannot be negative.", total.Currency));
+         }
+
+         totalWeight += weights[i];
+      }
+
+      if (totalWeight <= 0)
+      {
+         return new Result<Money[], MoneyError>(MoneyError.Create(MoneyErrorCode.InvalidWeights, "Sum of allocation weights must be strictly positive.", total.Currency));
       }
 
       var result = new Money[weights.Length];

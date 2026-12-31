@@ -44,5 +44,8 @@ public sealed class TestBillingDbContext : DbContext
 
       entity.ComplexProperty(x => x.AppliedRate)
          .HasFxRateColumns("FxBase", "FxQuote", "FxRate");
+
+      entity.ComplexProperty(x => x.OptionalRate)
+         .HasFxRateColumns("OptFxBase", "OptFxQuote", "OptFxRate");
    }
 }

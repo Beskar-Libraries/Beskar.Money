@@ -191,6 +191,7 @@ public static class MoneyValidationContextExtensions
          ReadOnlySpan<CurrencyCode> allowedCurrencies)
       {
          ArgumentNullException.ThrowIfNull(propertyName);
+         ValidateAllowedCurrencyConfiguration(allowedCurrencies, nameof(allowedCurrencies));
 
          if (!value.IsValid)
          {
@@ -294,6 +295,114 @@ public static class MoneyValidationContextExtensions
          }
 
          return valid;
+      }
+
+      /// <summary>Validates that a 128-bit <see cref="BigMoney"/> value falls within <paramref name="minInclusive"/> and <paramref name="maxInclusive"/> in the same currency.</summary>
+      public bool ValidateBigMoneyRange(
+         string propertyName,
+         BigMoney value,
+         BigMoney minInclusive,
+         BigMoney maxInclusive)
+      {
+         ArgumentNullException.ThrowIfNull(propertyName);
+
+         if (!minInclusive.IsValid)
+         {
+            throw new InvalidCurrencyException(minInclusive.Currency, nameof(minInclusive));
+         }
+
+         if (!maxInclusive.IsValid)
+         {
+            throw new InvalidCurrencyException(maxInclusive.Currency, nameof(maxInclusive));
+         }
+
+         if (minInclusive.Currency != maxInclusive.Currency)
+         {
+            throw new CurrencyMismatchException(minInclusive.Currency, maxInclusive.Currency);
+         }
+
+         if (minInclusive.MinorUnits > maxInclusive.MinorUnits)
+         {
+            throw new ArgumentException("minInclusive must be less than or equal to maxInclusive.", nameof(minInclusive));
+         }
+
+         if (!value.IsValid)
+         {
+            context.AddError(
+               propertyName,
+               MoneyValidationErrorCodes.InvalidCurrency,
+               $"'{propertyName}' must specify a valid ISO 4217 currency.",
+               attemptedValue: value.Currency.ToFastString());
+
+            return false;
+         }
+
+         if (value.Currency != minInclusive.Currency)
+         {
+            context.AddError(
+               propertyName,
+               MoneyValidationErrorCodes.CurrencyMismatch,
+               $"'{propertyName}' currency '{value.Currency.ToFastString()}' does not match allowed range currency '{minInclusive.Currency.ToFastString()}'.",
+               attemptedValue: value.Currency.ToFastString(),
+               target: minInclusive.Currency.ToFastString());
+
+            return false;
+         }
+
+         if (value.MinorUnits < minInclusive.MinorUnits || value.MinorUnits > maxInclusive.MinorUnits)
+         {
+            var minText = minInclusive.ToString("G", CultureInfo.InvariantCulture);
+            var maxText = maxInclusive.ToString("G", CultureInfo.InvariantCulture);
+
+            context.AddError(
+               propertyName,
+               MoneyValidationErrorCodes.OutOfRange,
+               $"'{propertyName}' must be between {minText} and {maxText}.",
+               attemptedValue: value.ToString("G", CultureInfo.InvariantCulture),
+               min: minText,
+               max: maxText);
+
+            return false;
+         }
+
+         return true;
+      }
+
+      /// <summary>Validates that a 128-bit <see cref="BigMoney"/> value uses one of the specified allowed ISO 4217 currencies.</summary>
+      public bool ValidateBigMoneyAllowedCurrencies(
+         string propertyName,
+         BigMoney value,
+         ReadOnlySpan<CurrencyCode> allowedCurrencies)
+      {
+         ArgumentNullException.ThrowIfNull(propertyName);
+         ValidateAllowedCurrencyConfiguration(allowedCurrencies, nameof(allowedCurrencies));
+
+         if (!value.IsValid)
+         {
+            context.AddError(
+               propertyName,
+               MoneyValidationErrorCodes.InvalidCurrency,
+               $"'{propertyName}' must specify a valid ISO 4217 currency.",
+               attemptedValue: value.Currency.ToFastString());
+
+            return false;
+         }
+
+         for (var i = 0; i < allowedCurrencies.Length; i++)
+         {
+            if (allowedCurrencies[i] == value.Currency)
+            {
+               return true;
+            }
+         }
+
+         context.AddError(
+            propertyName,
+            MoneyValidationErrorCodes.CurrencyNotAllowed,
+            $"'{propertyName}' currency '{value.Currency.ToFastString()}' is not permitted.",
+            attemptedValue: value.Currency.ToFastString());
+
+         return false;
       }
 
       /// <summary>Validates that <paramref name="rate"/> is an initialized, strictly positive FX quote.</summary>
@@ -405,6 +514,22 @@ public static class MoneyValidationContextExtensions
          }
 
          return true;
+      }
+   }
+
+   private static void ValidateAllowedCurrencyConfiguration(ReadOnlySpan<CurrencyCode> allowedCurrencies, string paramName)
+   {
+      if (allowedCurrencies.IsEmpty)
+      {
+         throw new ArgumentException("Allowed currencies cannot be empty.", paramName);
+      }
+
+      for (var i = 0; i < allowedCurrencies.Length; i++)
+      {
+         if (!CurrencyRegistry.IsDefined(allowedCurrencies[i]))
+         {
+            throw new InvalidCurrencyException(allowedCurrencies[i], paramName);
+         }
       }
    }
 }

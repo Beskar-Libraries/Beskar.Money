@@ -111,9 +111,9 @@ public sealed class MqttFxRateSyncOptions
          throw new ArgumentOutOfRangeException(nameof(MaxReplayCacheSize), "MaxReplayCacheSize must be at least 1.");
       }
 
-      if (AreDuplicateHeaders(SignatureHeaderName, TimestampHeaderName, NonceHeaderName, TtlHeaderName))
+      if (AreDuplicateHeaders(SignatureHeaderName, TimestampHeaderName, NonceHeaderName, TtlHeaderName, "money.node", "money.actor"))
       {
-         throw new ArgumentException("MQTT sync header names must be distinct (case-insensitive).", nameof(SignatureHeaderName));
+         throw new ArgumentException("MQTT sync header names must be distinct (case-insensitive) and cannot collide with reserved 'money.node' or 'money.actor' headers.", nameof(SignatureHeaderName));
       }
 
       if (HmacKey is { Length: > 0 } key)
@@ -142,11 +142,19 @@ public sealed class MqttFxRateSyncOptions
       return false;
    }
 
-   private static bool AreDuplicateHeaders(string h1, string h2, string h3, string h4)
-      => string.Equals(h1, h2, StringComparison.OrdinalIgnoreCase)
-         || string.Equals(h1, h3, StringComparison.OrdinalIgnoreCase)
-         || string.Equals(h1, h4, StringComparison.OrdinalIgnoreCase)
-         || string.Equals(h2, h3, StringComparison.OrdinalIgnoreCase)
-         || string.Equals(h2, h4, StringComparison.OrdinalIgnoreCase)
-         || string.Equals(h3, h4, StringComparison.OrdinalIgnoreCase);
+   private static bool AreDuplicateHeaders(params ReadOnlySpan<string> headers)
+   {
+      for (var i = 0; i < headers.Length; i++)
+      {
+         for (var j = i + 1; j < headers.Length; j++)
+         {
+            if (string.Equals(headers[i], headers[j], StringComparison.OrdinalIgnoreCase))
+            {
+               return true;
+            }
+         }
+      }
+
+      return false;
+   }
 }

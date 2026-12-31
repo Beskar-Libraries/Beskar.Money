@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Beskar.Memory.Results;
 using Beskar.Money.Contracts.Enums;
 using Beskar.Money.Contracts.Interfaces;
@@ -129,6 +130,11 @@ public sealed class FxConverter : IFxConverter
    {
       ArgumentNullException.ThrowIfNull(snapshot);
 
+      if (options.Rounding is < MoneyRoundingMode.ToEven or > MoneyRoundingMode.ToNegativeInfinity)
+      {
+         throw new ArgumentOutOfRangeException(nameof(options), "Unsupported rounding mode.");
+      }
+
       if (!amount.IsValid)
       {
          return new Result<FxConversionResult, MoneyError>(MoneyError.InvalidCurrency(amount.Currency));
@@ -139,7 +145,23 @@ public sealed class FxConverter : IFxConverter
          return new Result<FxConversionResult, MoneyError>(MoneyError.InvalidCurrency(targetCurrency));
       }
 
-      if (!options.AllowExpiredSnapshot && snapshot.IsExpiredAt(utcNow))
+      if (snapshot is not FxRateSnapshot)
+      {
+         if (string.IsNullOrWhiteSpace(snapshot.SnapshotId)
+             || snapshot.Version <= 0
+             || snapshot.ExpiresAtUtc.UtcTicks <= snapshot.AsOfUtc.UtcTicks
+             || snapshot.Count <= 0
+             || (snapshot.PivotCurrency != CurrencyCode.None && !CurrencyRegistry.IsDefined(snapshot.PivotCurrency)))
+         {
+            return new Result<FxConversionResult, MoneyError>(MoneyError.Create(
+               MoneyErrorCode.FxSnapshotInvalid,
+               "FX snapshot metadata is invalid.",
+               amount.Currency,
+               targetCurrency));
+         }
+      }
+
+      if (!options.AllowExpiredSnapshot && (snapshot.IsExpiredAt(utcNow) || utcNow.UtcTicks >= snapshot.ExpiresAtUtc.UtcTicks))
       {
          return new Result<FxConversionResult, MoneyError>(MoneyError.Create(
             MoneyErrorCode.FxSnapshotExpired,
@@ -180,26 +202,14 @@ public sealed class FxConverter : IFxConverter
       }
 
       var sourceMeta = CurrencyRegistry.GetMetadata(amount.Currency);
-      decimal targetMinorDecimal;
-
-      try
-      {
-         targetMinorDecimal = ComputeExactTargetMinorDecimal(
-            amount.MinorUnits,
-            sourceMeta.MinorUnitFactor,
-            targetMeta.MinorUnitFactor,
-            rateNumerator,
-            rateDenominator,
-            effectiveRate);
-      }
-      catch (OverflowException)
-      {
-         return new Result<FxConversionResult, MoneyError>(MoneyError.Overflow(
-            "FX conversion overflowed decimal calculation range.",
-            targetCurrency));
-      }
-
-      var rounded = MoneyRounding.TryRoundToInt64(targetMinorDecimal, options.Rounding, targetCurrency);
+      var rounded = ConvertExactRationalToInt64(
+         amount.MinorUnits,
+         sourceMeta.MinorUnitDigits,
+         targetMeta.MinorUnitDigits,
+         rateNumerator,
+         rateDenominator,
+         options.Rounding,
+         targetCurrency);
 
       if (rounded.Failed)
       {
@@ -218,50 +228,158 @@ public sealed class FxConverter : IFxConverter
          SnapshotAsOfUtc: snapshot.AsOfUtc));
    }
 
-   private static decimal ComputeExactTargetMinorDecimal(
+   private static Result<long, MoneyError> ConvertExactRationalToInt64(
       long sourceMinorUnits,
-      long sourceFactor,
-      long targetFactor,
+      byte sourceDigits,
+      byte targetDigits,
       decimal rateNumerator,
       decimal rateDenominator,
-      decimal effectiveRate)
+      MoneyRoundingMode rounding,
+      CurrencyCode targetCurrency)
    {
+      if (sourceMinorUnits == 0L)
+      {
+         return new Result<long, MoneyError>(0L);
+      }
+
       if (rateNumerator == rateDenominator)
       {
-         if (sourceFactor == targetFactor)
+         if (sourceDigits == targetDigits)
          {
-            return sourceMinorUnits;
+            return new Result<long, MoneyError>(sourceMinorUnits);
          }
 
-         return targetFactor > sourceFactor
-            ? (decimal)sourceMinorUnits * (targetFactor / sourceFactor)
-            : (decimal)sourceMinorUnits / (sourceFactor / targetFactor);
+         if (targetDigits > sourceDigits)
+         {
+            var scaled = (Int128)sourceMinorUnits * PowerOf10Int128(targetDigits - sourceDigits);
+
+            if (scaled < long.MinValue || scaled > long.MaxValue)
+            {
+               return new Result<long, MoneyError>(MoneyError.Overflow("FX conversion exceeded Int64 minor-unit bounds.", targetCurrency));
+            }
+
+            return new Result<long, MoneyError>((long)scaled);
+         }
+
+         var reduced = MoneyRounding.RoundRational(sourceMinorUnits, PowerOf10Int128(sourceDigits - targetDigits), rounding);
+         return new Result<long, MoneyError>((long)reduced);
       }
+
+      var numMantissa = ExtractPositiveMantissa(rateNumerator, out var numScale);
+      var denMantissa = ExtractPositiveMantissa(rateDenominator, out var denScale);
+      var netExp = denScale - numScale + (targetDigits - sourceDigits);
 
       try
       {
-         if (sourceFactor == targetFactor)
+         Int128 numerator;
+         Int128 denominator;
+
+         if (netExp >= 0)
          {
-            return (decimal)sourceMinorUnits * rateNumerator / rateDenominator;
+            numerator = checked((Int128)sourceMinorUnits * numMantissa * PowerOf10Int128(netExp));
+            denominator = denMantissa;
+         }
+         else
+         {
+            numerator = checked((Int128)sourceMinorUnits * numMantissa);
+            denominator = checked(denMantissa * PowerOf10Int128(-netExp));
          }
 
-         if (targetFactor > sourceFactor)
+         var rounded = MoneyRounding.RoundRational(numerator, denominator, rounding);
+
+         if (rounded < long.MinValue || rounded > long.MaxValue)
          {
-            var scaleUp = targetFactor / sourceFactor;
-            return (decimal)sourceMinorUnits * rateNumerator * scaleUp / rateDenominator;
+            return new Result<long, MoneyError>(MoneyError.Overflow("Rounded FX conversion exceeded Int64 minor-unit bounds.", targetCurrency));
          }
 
-         var scaleDown = sourceFactor / targetFactor;
-         return (decimal)sourceMinorUnits * rateNumerator / (rateDenominator * scaleDown);
+         return new Result<long, MoneyError>((long)rounded);
       }
       catch (OverflowException)
       {
-         var sourceMajor = sourceFactor == 1L
-            ? (decimal)sourceMinorUnits
-            : (decimal)sourceMinorUnits / sourceFactor;
+         BigInteger bigNum;
+         BigInteger bigDen;
 
-         return sourceMajor * effectiveRate * targetFactor;
+         if (netExp >= 0)
+         {
+            bigNum = (BigInteger)sourceMinorUnits * (BigInteger)numMantissa * BigInteger.Pow(10, netExp);
+            bigDen = (BigInteger)denMantissa;
+         }
+         else
+         {
+            bigNum = (BigInteger)sourceMinorUnits * (BigInteger)numMantissa;
+            bigDen = (BigInteger)denMantissa * BigInteger.Pow(10, -netExp);
+         }
+
+         return RoundBigRationalToInt64(bigNum, bigDen, rounding, targetCurrency);
       }
+   }
+
+   private static Result<long, MoneyError> RoundBigRationalToInt64(
+      BigInteger numerator,
+      BigInteger denominator,
+      MoneyRoundingMode rounding,
+      CurrencyCode currency)
+   {
+      var quotient = BigInteger.DivRem(numerator, denominator, out var remainder);
+      BigInteger rounded;
+
+      if (remainder.IsZero)
+      {
+         rounded = quotient;
+      }
+      else
+      {
+         var isNegative = numerator.Sign < 0;
+         var absRem = BigInteger.Abs(remainder);
+         var complement = denominator - absRem;
+
+         rounded = rounding switch
+         {
+            MoneyRoundingMode.TowardZero => quotient,
+            MoneyRoundingMode.ToPositiveInfinity => isNegative ? quotient : quotient + BigInteger.One,
+            MoneyRoundingMode.ToNegativeInfinity => isNegative ? quotient - BigInteger.One : quotient,
+            MoneyRoundingMode.AwayFromZero => absRem >= complement
+               ? (isNegative ? quotient - BigInteger.One : quotient + BigInteger.One)
+               : quotient,
+            MoneyRoundingMode.ToEven => absRem > complement || (absRem == complement && !quotient.IsEven)
+               ? (isNegative ? quotient - BigInteger.One : quotient + BigInteger.One)
+               : quotient,
+            _ => throw new ArgumentOutOfRangeException(nameof(rounding), "Unsupported rounding mode.")
+         };
+      }
+
+      if (rounded < long.MinValue || rounded > long.MaxValue)
+      {
+         return new Result<long, MoneyError>(MoneyError.Overflow("Rounded FX conversion exceeded Int64 minor-unit bounds.", currency));
+      }
+
+      return new Result<long, MoneyError>((long)rounded);
+   }
+
+   private static Int128 ExtractPositiveMantissa(decimal value, out int scale)
+   {
+      Span<int> bits = stackalloc int[4];
+      decimal.GetBits(value, bits);
+
+      var lo = (uint)bits[0];
+      var mid = (uint)bits[1];
+      var hi = (uint)bits[2];
+      scale = (bits[3] >> 16) & 0x7F;
+
+      var magnitude = ((UInt128)hi << 64) | ((UInt128)mid << 32) | lo;
+      return (Int128)magnitude;
+   }
+
+   private static Int128 PowerOf10Int128(int exponent)
+   {
+      Int128 value = 1;
+
+      for (var i = 0; i < exponent; i++)
+      {
+         value *= 10;
+      }
+
+      return value;
    }
 
    private static bool TryResolveRatePath(
@@ -280,6 +398,11 @@ public sealed class FxConverter : IFxConverter
    {
       if (snapshot.TryGetDirectRate(source, target, out var direct))
       {
+         if (!IsMatchingValidRate(direct, source, target))
+         {
+            return FailInvalidSnapshotRate(source, target, out rateNumerator, out rateDenominator, out effectiveRate, out wasInverted, out wasTriangulated, out pivotUsed, out error);
+         }
+
          rateNumerator = direct.Rate;
          rateDenominator = 1m;
          effectiveRate = direct.Rate;
@@ -292,6 +415,11 @@ public sealed class FxConverter : IFxConverter
 
       if (allowInverse && snapshot.TryGetDirectRate(target, source, out var reverse))
       {
+         if (!IsMatchingValidRate(reverse, target, source))
+         {
+            return FailInvalidSnapshotRate(source, target, out rateNumerator, out rateDenominator, out effectiveRate, out wasInverted, out wasTriangulated, out pivotUsed, out error);
+         }
+
          var inverted = reverse.TryInvert();
 
          if (inverted.HasValue)
@@ -323,16 +451,49 @@ public sealed class FxConverter : IFxConverter
       {
          var pivot = snapshot.PivotCurrency;
 
-         if (TryGetLegFraction(snapshot, source, pivot, allowInverse, out var num1, out var den1)
-             && TryGetLegFraction(snapshot, pivot, target, allowInverse, out var num2, out var den2))
-         {
-            try
-            {
-               rateNumerator = num1 * num2;
-               rateDenominator = den1 * den2;
-               effectiveRate = rateNumerator == rateDenominator ? 1m : rateNumerator / rateDenominator;
+         var leg1 = TryGetLegFraction(snapshot, source, pivot, allowInverse, out var num1, out var den1, out var leg1Invalid);
 
-               if (effectiveRate <= 0m)
+         if (leg1Invalid)
+         {
+            return FailInvalidSnapshotRate(source, target, out rateNumerator, out rateDenominator, out effectiveRate, out wasInverted, out wasTriangulated, out pivotUsed, out error);
+         }
+
+         if (leg1)
+         {
+            var leg2 = TryGetLegFraction(snapshot, pivot, target, allowInverse, out var num2, out var den2, out var leg2Invalid);
+
+            if (leg2Invalid)
+            {
+               return FailInvalidSnapshotRate(source, target, out rateNumerator, out rateDenominator, out effectiveRate, out wasInverted, out wasTriangulated, out pivotUsed, out error);
+            }
+
+            if (leg2)
+            {
+               try
+               {
+                  rateNumerator = num1 * num2;
+                  rateDenominator = den1 * den2;
+                  effectiveRate = rateNumerator == rateDenominator ? 1m : rateNumerator / rateDenominator;
+
+                  if (effectiveRate <= 0m)
+                  {
+                     rateNumerator = 0m;
+                     rateDenominator = 1m;
+                     effectiveRate = 0m;
+                     wasInverted = false;
+                     wasTriangulated = false;
+                     pivotUsed = CurrencyCode.None;
+                     error = MoneyError.Overflow("Triangulated FX rate underflowed decimal range.", target);
+                     return false;
+                  }
+
+                  wasInverted = false;
+                  wasTriangulated = true;
+                  pivotUsed = pivot;
+                  error = default;
+                  return true;
+               }
+               catch (OverflowException)
                {
                   rateNumerator = 0m;
                   rateDenominator = 1m;
@@ -340,26 +501,9 @@ public sealed class FxConverter : IFxConverter
                   wasInverted = false;
                   wasTriangulated = false;
                   pivotUsed = CurrencyCode.None;
-                  error = MoneyError.Overflow("Triangulated FX rate underflowed decimal range.", target);
+                  error = MoneyError.Overflow("Triangulated FX rate overflowed decimal range.", target);
                   return false;
                }
-
-               wasInverted = false;
-               wasTriangulated = true;
-               pivotUsed = pivot;
-               error = default;
-               return true;
-            }
-            catch (OverflowException)
-            {
-               rateNumerator = 0m;
-               rateDenominator = 1m;
-               effectiveRate = 0m;
-               wasInverted = false;
-               wasTriangulated = false;
-               pivotUsed = CurrencyCode.None;
-               error = MoneyError.Overflow("Triangulated FX rate overflowed decimal range.", target);
-               return false;
             }
          }
       }
@@ -379,16 +523,56 @@ public sealed class FxConverter : IFxConverter
       return false;
    }
 
+   private static bool IsMatchingValidRate(FxRate rate, CurrencyCode expectedBase, CurrencyCode expectedQuote)
+      => rate.IsValid && rate.BaseCurrency == expectedBase && rate.QuoteCurrency == expectedQuote;
+
+   private static bool FailInvalidSnapshotRate(
+      CurrencyCode source,
+      CurrencyCode target,
+      out decimal rateNumerator,
+      out decimal rateDenominator,
+      out decimal effectiveRate,
+      out bool wasInverted,
+      out bool wasTriangulated,
+      out CurrencyCode pivotUsed,
+      out MoneyError error)
+   {
+      rateNumerator = 0m;
+      rateDenominator = 1m;
+      effectiveRate = 0m;
+      wasInverted = false;
+      wasTriangulated = false;
+      pivotUsed = CurrencyCode.None;
+      error = MoneyError.Create(
+         MoneyErrorCode.FxSnapshotInvalid,
+         $"FX snapshot returned an invalid or mismatched rate entry for '{source.ToFastString()}/{target.ToFastString()}'.",
+         source,
+         target);
+
+      return false;
+   }
+
    private static bool TryGetLegFraction(
       IFxRateSnapshot snapshot,
       CurrencyCode from,
       CurrencyCode to,
       bool allowInverse,
       out decimal numerator,
-      out decimal denominator)
+      out decimal denominator,
+      out bool invalidRate)
    {
+      invalidRate = false;
+
       if (snapshot.TryGetDirectRate(from, to, out var direct))
       {
+         if (!IsMatchingValidRate(direct, from, to))
+         {
+            numerator = 0m;
+            denominator = 1m;
+            invalidRate = true;
+            return false;
+         }
+
          numerator = direct.Rate;
          denominator = 1m;
          return true;
@@ -396,6 +580,14 @@ public sealed class FxConverter : IFxConverter
 
       if (allowInverse && snapshot.TryGetDirectRate(to, from, out var reverse))
       {
+         if (!IsMatchingValidRate(reverse, to, from))
+         {
+            numerator = 0m;
+            denominator = 1m;
+            invalidRate = true;
+            return false;
+         }
+
          numerator = 1m;
          denominator = reverse.Rate;
          return true;

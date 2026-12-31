@@ -26,19 +26,35 @@ internal sealed class BoundedReplayNonceCache
       _expiryHeap = new PriorityQueue<(string, long), long>(Math.Min(maxCapacity, 256));
    }
 
+   internal int HeapCount
+   {
+      get
+      {
+         lock (_lock)
+         {
+            return _expiryHeap.Count;
+         }
+      }
+   }
+
    public bool TryAccept(string nonce, long messageTimestampMs, long expiresAtMs, long nowUtcMs)
+      => TryAccept(nonce, messageTimestampMs, expiresAtMs, nowUtcMs, out _);
+
+   public bool TryAccept(string nonce, long messageTimestampMs, long expiresAtMs, long nowUtcMs, out long generation)
    {
       lock (_lock)
       {
          PurgeExpiredLocked(nowUtcMs);
 
-         if (nowUtcMs <= _evictedWatermarkExpiresAtMs && messageTimestampMs <= _evictedActiveWatermarkTimestampMs)
+         if (nowUtcMs < _evictedWatermarkExpiresAtMs && messageTimestampMs <= _evictedActiveWatermarkTimestampMs)
          {
+            generation = 0;
             return false;
          }
 
          if (_entries.ContainsKey(nonce))
          {
+            generation = 0;
             return false;
          }
 
@@ -73,6 +89,8 @@ internal sealed class BoundedReplayNonceCache
          var gen = ++_generation;
          _entries[nonce] = (messageTimestampMs, expiresAtMs, gen);
          _expiryHeap.Enqueue((nonce, gen), expiresAtMs);
+         CompactHeapIfBloatedLocked();
+         generation = gen;
          return true;
       }
    }
@@ -82,6 +100,19 @@ internal sealed class BoundedReplayNonceCache
       lock (_lock)
       {
          _entries.Remove(nonce);
+         CompactHeapIfBloatedLocked();
+      }
+   }
+
+   public void Rollback(string nonce, long generation)
+   {
+      lock (_lock)
+      {
+         if (_entries.TryGetValue(nonce, out var stored) && stored.Generation == generation)
+         {
+            _entries.Remove(nonce);
+            CompactHeapIfBloatedLocked();
+         }
       }
    }
 
@@ -97,10 +128,27 @@ internal sealed class BoundedReplayNonceCache
          }
       }
 
-      if (nowUtcMs > _evictedWatermarkExpiresAtMs)
+      if (nowUtcMs >= _evictedWatermarkExpiresAtMs)
       {
          _evictedActiveWatermarkTimestampMs = long.MinValue;
          _evictedWatermarkExpiresAtMs = long.MinValue;
+      }
+   }
+
+   private void CompactHeapIfBloatedLocked()
+   {
+      var threshold = Math.Max((long)_maxCapacity * 2L, 16L);
+
+      if (_expiryHeap.Count <= threshold)
+      {
+         return;
+      }
+
+      _expiryHeap.Clear();
+
+      foreach (var kvp in _entries)
+      {
+         _expiryHeap.Enqueue((kvp.Key, kvp.Value.Generation), kvp.Value.ExpiresAtMs);
       }
    }
 }

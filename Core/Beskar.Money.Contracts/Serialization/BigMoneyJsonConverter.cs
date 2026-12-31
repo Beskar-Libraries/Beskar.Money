@@ -137,6 +137,18 @@ public sealed class BigMoneyJsonConverter : JsonConverter<BigMoney>
          }
          else
          {
+            var propName = reader.GetString();
+
+            if (string.Equals(propName, "minorUnits", StringComparison.OrdinalIgnoreCase))
+            {
+               throw new JsonException("Ambiguous or duplicate case-variant 'minorUnits' property in BigMoney JSON object.");
+            }
+
+            if (string.Equals(propName, "currency", StringComparison.OrdinalIgnoreCase))
+            {
+               throw new JsonException("Ambiguous or duplicate case-variant 'currency' property in BigMoney JSON object.");
+            }
+
             if (!reader.Read())
             {
                throw new JsonException("Unexpected end of JSON while skipping unknown BigMoney property.");
