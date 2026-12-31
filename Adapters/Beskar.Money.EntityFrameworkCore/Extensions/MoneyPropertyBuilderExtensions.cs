@@ -25,15 +25,17 @@ public static class MoneyPropertyBuilderExtensions
          ArgumentException.ThrowIfNullOrWhiteSpace(minorUnitsColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(currencyColumnName);
 
-         var isRequired = !builder.Metadata.IsNullable;
-
-         builder.Property(x => x.MinorUnits)
-            .HasColumnName(minorUnitsColumnName)
-            .IsRequired(isRequired);
+         var minorProp = builder.Property(x => x.MinorUnits)
+            .HasColumnName(minorUnitsColumnName);
 
          var currencyProp = builder.Property(x => x.Currency)
-            .HasColumnName(currencyColumnName)
-            .IsRequired(isRequired);
+            .HasColumnName(currencyColumnName);
+
+         if (!builder.Metadata.IsNullable)
+         {
+            minorProp.IsRequired();
+            currencyProp.IsRequired();
+         }
 
          ConfigureCurrencyProperty(currencyProp, storeCurrencyAsInt16);
          return builder;
@@ -52,18 +54,20 @@ public static class MoneyPropertyBuilderExtensions
          ArgumentException.ThrowIfNullOrWhiteSpace(minorUnitsColumnName);
          ArgumentException.ThrowIfNullOrWhiteSpace(currencyColumnName);
 
-         var isRequired = !builder.Metadata.IsNullable;
-
-         builder.Property(x => x.MinorUnits)
+         var minorProp = builder.Property(x => x.MinorUnits)
             .HasColumnName(minorUnitsColumnName)
             .HasConversion<Int128ToStringConverter>()
             .HasMaxLength(44)
-            .IsUnicode(false)
-            .IsRequired(isRequired);
+            .IsUnicode(false);
 
          var currencyProp = builder.Property(x => x.Currency)
-            .HasColumnName(currencyColumnName)
-            .IsRequired(isRequired);
+            .HasColumnName(currencyColumnName);
+
+         if (!builder.Metadata.IsNullable)
+         {
+            minorProp.IsRequired();
+            currencyProp.IsRequired();
+         }
 
          ConfigureCurrencyProperty(currencyProp, storeCurrencyAsInt16);
          return builder;
@@ -96,23 +100,25 @@ public static class MoneyPropertyBuilderExtensions
             throw new ArgumentOutOfRangeException(nameof(rateScale), "Rate scale must be between 0 and ratePrecision.");
          }
 
-         var isRequired = !builder.Metadata.IsNullable;
-
          var baseProp = builder.Property(x => x.BaseCurrency)
-            .HasColumnName(baseCurrencyColumnName)
-            .IsRequired(isRequired);
+            .HasColumnName(baseCurrencyColumnName);
 
          var quoteProp = builder.Property(x => x.QuoteCurrency)
-            .HasColumnName(quoteCurrencyColumnName)
-            .IsRequired(isRequired);
+            .HasColumnName(quoteCurrencyColumnName);
 
          ConfigureCurrencyProperty(baseProp, storeCurrencyAsInt16);
          ConfigureCurrencyProperty(quoteProp, storeCurrencyAsInt16);
 
-         builder.Property(x => x.Rate)
+         var rateProp = builder.Property(x => x.Rate)
             .HasColumnName(rateColumnName)
-            .HasPrecision(ratePrecision, rateScale)
-            .IsRequired(isRequired);
+            .HasPrecision(ratePrecision, rateScale);
+
+         if (!builder.Metadata.IsNullable)
+         {
+            baseProp.IsRequired();
+            quoteProp.IsRequired();
+            rateProp.IsRequired();
+         }
 
          return builder;
       }
