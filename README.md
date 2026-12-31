@@ -1,4 +1,6 @@
-<h1 align="center">Beskar.Money</h1>
+<p align="center">
+   <img src="https://raw.githubusercontent.com/Beskar-Libraries/Beskar.Money/main/Resources/banner.png" alt="Beskar.Money" width="100%" />
+</p>
 <p align="center">
    Exact fixed-point <code>Money</code> (16-byte <code>Int64</code>) and <code>BigMoney</code> (32-byte <code>Int128</code>) for <code>.NET 11</code>.<br/>
    Backed by an O(1) ISO 4217 <code>[FastEnum]</code> registry, penny-safe proportional allocation, immutable SHA-256-fingerprinted FX rate snapshots with pivot triangulation, and optional Beskar adapters for Validation, Audit, MQTT v5.0 cluster sync, and EF Core.<br/>
