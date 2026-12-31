@@ -4,7 +4,7 @@ Comprehensive reference documentation for `Beskar.Money` core engines and option
 
 ## Core Guides
 
-- [Money, BigMoney & ISO 4217 Registry](Core/Money-And-Registry.md) - Blittable fixed-point value types (`Money` 16B / `BigMoney` 24B), O(1) `CurrencyRegistry`, checked arithmetic, rounding modes, UTF-8 span formatting/parsing, and NativeAOT JSON serialization.
+- [Money, BigMoney & ISO 4217 Registry](Core/Money-And-Registry.md) - Blittable fixed-point value types (`Money` 16B / `BigMoney` 32B), O(1) `CurrencyRegistry`, checked arithmetic, rounding modes, UTF-8 span formatting/parsing, and NativeAOT JSON serialization.
 - [Penny-Safe Allocation](Core/Allocation.md) - Exact minor-unit conservation across equal, integer/decimal weighted, basis-point (`10_000` bps), and line-item splits (`LargestRemainder` Hamilton, `First`, `Last`, `DeterministicRoundRobin`).
 - [FX Rate Snapshots & Conversion](Core/Fx-Snapshots-And-Conversion.md) - Immutable SHA-256-fingerprinted `FxRateSnapshot`, lock-free `InMemoryFxRateStore`, exact rational direct/inverse/pivot-triangulated `FxConverter`, and shielded `IMoneyObserver` telemetry.
 

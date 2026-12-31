@@ -1,6 +1,6 @@
 <h1 align="center">Beskar.Money</h1>
 <p align="center">
-   Exact fixed-point <code>Money</code> (16-byte <code>Int64</code>) and <code>BigMoney</code> (24-byte <code>Int128</code>) for <code>.NET 11</code>.<br/>
+   Exact fixed-point <code>Money</code> (16-byte <code>Int64</code>) and <code>BigMoney</code> (32-byte <code>Int128</code>) for <code>.NET 11</code>.<br/>
    Backed by an O(1) ISO 4217 <code>[FastEnum]</code> registry, penny-safe proportional allocation, immutable SHA-256-fingerprinted FX rate snapshots with pivot triangulation, and optional Beskar adapters for Validation, Audit, MQTT v5.0 cluster sync, and EF Core.<br/>
    Zero reflection and NativeAOT-ready from single-node billing engines to multi-region clusters.<br/><br/>
    <a href="#about">About</a>
@@ -33,7 +33,7 @@
 ## About
 
 - Built for **.NET 11**, NativeAOT-ready, and reflection-free on currency lookup, arithmetic, formatting, parsing, allocation, FX conversion, and JSON serialization hot paths.
-- **Exact fixed-point value types**: Blittable 16-byte `Money` (`long` minor units) and 24-byte `BigMoney` (`Int128` minor units) with checked arithmetic, explicit `MoneyRoundingMode`, and compile-time + runtime currency safety (mixed-currency operations always fail closed).
+- **Exact fixed-point value types**: Blittable 16-byte `Money` (`long` minor units) and 32-byte `BigMoney` (`Int128` minor units) with checked arithmetic, explicit `MoneyRoundingMode`, and compile-time + runtime currency safety (mixed-currency operations always fail closed).
 - **Span-first hot paths**: `1.01 ns` (`0 B`) ISO 4217 metadata lookup, `1.74 ns` (`0 B`) 3-letter currency parsing, `3.24 ns` (`0 B`) checked addition, `9.09 ns` (`0 B`) exact basis-point math, `11.56 ns` (`0 B`) UTF-8 formatting, `22.47 ns` (`0 B`) 12-way penny-safe allocation, `64.15 ns` (`0 B`) NativeAOT JSON deserialization, and `72.28 ns` (`0 B`) direct / `143.67 ns` (`0 B`) triangulated FX conversion.
 - **Penny-safe allocation (`MoneyAllocator`)**: Equal, integer/decimal weighted, basis-point (`10_000` bps), and line-item proportional splits using Hamilton `LargestRemainder`, `First`, `Last`, or `DeterministicRoundRobin` - guaranteeing exact minor-unit conservation with zero lost cents.
 - **Immutable FX rate snapshots (`FxRateSnapshot` + `FxConverter`)**: Lock-free O(log N) binary-search quotes, canonical SHA-256 fingerprints, half-open `[AsOfUtc, ExpiresAtUtc)` fail-closed expiry, exact rational direct/inverse/pivot-triangulated math, and monotonic version progression in `InMemoryFxRateStore`.

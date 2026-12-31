@@ -7,7 +7,7 @@
 | Type | Minor Units | Struct Size | Primary Use Case |
 | :--- | :--- | ---: | :--- |
 | `Money` | `long` (Int64) | 16 bytes | Prices, invoices, checkout totals, FX results, allocations, SQL columns |
-| `BigMoney` | `Int128` (Int128) | 24 bytes | Overflow-free ledger aggregation (`Money.TrySumExact`), treasury rollups, extreme scales |
+| `BigMoney` | `Int128` (Int128) | 32 bytes | Overflow-free ledger aggregation (`Money.TrySumExact`), treasury rollups, extreme scales |
 
 Both types pair exact integer minor units with an ISO 4217 `CurrencyCode` (`[FastEnum]`, backed by `ushort` official ISO 4217 numeric codes such as `EUR = 978`, `USD = 840`, `JPY = 392`).
 
